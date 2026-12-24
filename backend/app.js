@@ -1,4 +1,5 @@
 import express from 'express';
+import emailOAuthRoutes from './routes/emailOAuthRoutes.js';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
@@ -56,6 +57,7 @@ app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: 200, standardHeaders: tr
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 app.use('/api/health', healthRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/email-oauth', emailOAuthRoutes);
 app.use('/api/farms', farmRoutes);
 app.use('/api/crops', cropRoutes);
 app.use('/api/dashboard', dashboardRoutes);
