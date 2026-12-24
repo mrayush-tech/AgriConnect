@@ -130,12 +130,11 @@
 
 import { ApiError } from '../utils/ApiError.js';
 
-const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
-const GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
+const WEATHER_API_URL = 'https://api.weatherapi.com/v1';
 const TTL_MS = 10 * 60 * 1000;
+
 const cache = new Map();
 
-// Cache helpers
 const remember = (key, value) => {
   cache.set(key, { at: Date.now(), value });
 
@@ -148,166 +147,129 @@ const remember = (key, value) => {
 
 const recall = (key) => {
   const hit = cache.get(key);
-  return hit && Date.now() - hit.at < TTL_MS ? hit.value : null;
+  return hit && Date.now() - hit.at < TTL_MS
+    ? hit.value
+    : null;
 };
 
 export const clearWeatherCache = () => cache.clear();
 
-// Fetch JSON with detailed error logging
-async function getJson(url) {
-  let res;
+// WeatherAPI request
+async function getJson(endpoint, params = {}) {
+  const apiKey = process.env.WEATHER_API_KEY;
+
+  if (!apiKey) {
+    throw new ApiError(500, 'Weather API key is not configured');
+  }
+
+  const url = new URL(`${WEATHER_API_URL}/${endpoint}`);
+
+  url.search = new URLSearchParams({
+    key: apiKey,
+    ...params,
+  }).toString();
+
+  let response;
 
   try {
-    res = await fetch(url, {
+    response = await fetch(url, {
       signal: AbortSignal.timeout(15000),
-      headers: {
-        'User-Agent': 'AgriConnect/1.0',
-      },
     });
   } catch (err) {
-    console.error('Weather API network error:', err.message);
-
-    throw new ApiError(
-      502,
-      'Weather service is not reachable right now. Try again later'
-    );
+    console.error('WeatherAPI network error:', err.message);
+    throw new ApiError(502, 'Weather service is not reachable');
   }
 
-  if (!res.ok) {
-    const body = await res.text();
+  const data = await response.json();
 
+  if (!response.ok || data.error) {
     console.error(
-      'Weather API HTTP error:',
-      res.status,
-      body
+      'WeatherAPI error:',
+      response.status,
+      data.error?.code,
+      data.error?.message
     );
 
     throw new ApiError(
       502,
-      'Weather service returned an error. Try again later'
+      data.error?.message || 'Weather service returned an error'
     );
   }
 
-  try {
-    return await res.json();
-  } catch (err) {
-    console.error('Weather API invalid JSON:', err.message);
-
-    throw new ApiError(
-      502,
-      'Weather service returned invalid data'
-    );
-  }
+  return data;
 }
 
-// Build forecast URL
-export const buildForecastUrl = (lat, lon) =>
-  `${FORECAST_URL}?${new URLSearchParams({
-    latitude: String(lat),
-    longitude: String(lon),
-    timezone: 'auto',
-    forecast_days: '7',
-    current:
-      'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m',
-    daily:
-      'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,et0_fao_evapotranspiration',
-  })}`;
-
-// General irrigation advice
+// Irrigation advice
 export function irrigationAdvice(daily) {
   const next = (daily || []).slice(0, 3);
 
-  if (next.length === 0) {
+  if (!next.length) {
     return { level: 'unknown', reasons: [] };
   }
 
   const rain2 = next
     .slice(0, 2)
-    .reduce((s, d) => s + (d.rainMm || 0), 0);
+    .reduce((sum, day) => sum + (day.rainMm || 0), 0);
 
   const maxProb2 = Math.max(
-    ...next.slice(0, 2).map((d) => d.rainChance ?? 0)
+    ...next.slice(0, 2).map((day) => day.rainChance ?? 0)
   );
 
   const rain3 = next.reduce(
-    (s, d) => s + (d.rainMm || 0),
+    (sum, day) => sum + (day.rainMm || 0),
     0
   );
-
-  const et = next
-    .map((d) => d.et0Mm)
-    .filter((v) => typeof v === 'number');
-
-  const avgEt = et.length
-    ? et.reduce((s, v) => s + v, 0) / et.length
-    : null;
 
   if (maxProb2 >= 60 || rain2 >= 5) {
     return {
       level: 'hold',
-      reasons: [
-        {
-          code: 'rainSoon',
-          rainMm: Number(rain2.toFixed(1)),
-          chance: maxProb2,
-        },
-      ],
-    };
-  }
-
-  if (rain3 < 2 && avgEt !== null && avgEt >= 5) {
-    return {
-      level: 'likely',
-      reasons: [
-        {
-          code: 'dryHot',
-          rainMm: Number(rain3.toFixed(1)),
-          et0: Number(avgEt.toFixed(1)),
-        },
-      ],
+      reasons: [{
+        code: 'rainSoon',
+        rainMm: Number(rain2.toFixed(1)),
+        chance: maxProb2,
+      }],
     };
   }
 
   return {
     level: 'normal',
-    reasons: [
-      {
-        code: 'normal',
-        rainMm: Number(rain3.toFixed(1)),
-      },
-    ],
+    reasons: [{
+      code: 'normal',
+      rainMm: Number(rain3.toFixed(1)),
+    }],
   };
 }
 
-// Format forecast response
+// Convert WeatherAPI response to existing frontend format
 export function shapeForecast(raw, lat, lon) {
   const c = raw.current || {};
-  const d = raw.daily || {};
+  const location = raw.location || {};
+  const forecastDays = raw.forecast?.forecastday || [];
 
-  const daily = (d.time || []).map((date, i) => ({
-    date,
-    code: d.weather_code?.[i],
-    maxC: d.temperature_2m_max?.[i],
-    minC: d.temperature_2m_min?.[i],
-    rainMm: d.precipitation_sum?.[i],
-    rainChance: d.precipitation_probability_max?.[i],
-    et0Mm: d.et0_fao_evapotranspiration?.[i],
+  const daily = forecastDays.map((item) => ({
+    date: item.date,
+    code: item.day?.condition?.code,
+    maxC: item.day?.maxtemp_c,
+    minC: item.day?.mintemp_c,
+    rainMm: item.day?.totalprecip_mm,
+    rainChance: item.day?.daily_chance_of_rain,
+    et0Mm: null,
   }));
 
   return {
-    source: 'Open-Meteo',
+    source: 'WeatherAPI',
     latitude: lat,
     longitude: lon,
-    timezone: raw.timezone,
+    timezone: location.tz_id,
 
     current: {
-      tempC: c.temperature_2m,
-      feelsC: c.apparent_temperature,
-      humidity: c.relative_humidity_2m,
-      rainMm: c.precipitation,
-      windKmh: c.wind_speed_10m,
-      code: c.weather_code,
-      time: c.time,
+      tempC: c.temp_c,
+      feelsC: c.feelslike_c,
+      humidity: c.humidity,
+      rainMm: c.precip_mm,
+      windKmh: c.wind_kph,
+      code: c.condition?.code,
+      time: c.last_updated,
     },
 
     daily,
@@ -315,7 +277,7 @@ export function shapeForecast(raw, lat, lon) {
   };
 }
 
-// Seven-day forecast
+// Get three-day forecast
 export async function getForecast(lat, lon) {
   const latitude = Number(lat);
   const longitude = Number(lon);
@@ -339,35 +301,42 @@ export async function getForecast(lat, lon) {
 
   if (hit) return hit;
 
-  const raw = await getJson(buildForecastUrl(rlat, rlon));
+  const raw = await getJson('forecast.json', {
+    q: `${rlat},${rlon}`,
+    days: '3',
+    aqi: 'no',
+    alerts: 'no',
+  });
 
-  const result = shapeForecast(raw, rlat, rlon);
-
-  return remember(key, result);
+  return remember(
+    key,
+    shapeForecast(raw, rlat, rlon)
+  );
 }
 
-// Search cities and places
+// Search places
 export async function searchPlaces(query) {
-  const key = `g:${query.toLowerCase()}`;
+  const cleanQuery = String(query || '').trim();
+
+  if (cleanQuery.length < 2 || cleanQuery.length > 60) {
+    throw new ApiError(400, 'Invalid place search query');
+  }
+
+  const key = `g:${cleanQuery.toLowerCase()}`;
   const hit = recall(key);
 
   if (hit) return hit;
 
-  const url = `${GEOCODE_URL}?${new URLSearchParams({
-    name: query,
-    count: '6',
-    language: 'en',
-    countryCode: 'IN',
-  })}`;
+  const raw = await getJson('search.json', {
+    q: cleanQuery,
+  });
 
-  const raw = await getJson(url);
-
-  const places = (raw.results || []).map((r) => ({
+  const places = (raw || []).map((r) => ({
     name: r.name,
-    district: r.admin2,
-    state: r.admin1,
-    latitude: r.latitude,
-    longitude: r.longitude,
+    district: r.region,
+    state: r.region,
+    latitude: r.lat,
+    longitude: r.lon,
   }));
 
   return remember(key, places);
@@ -412,15 +381,11 @@ export function placeFromNominatim(a = {}) {
   );
 
   const district = clean(
-    a.state_district ||
-    a.county ||
-    a.district
+    a.state_district || a.county || a.district
   );
 
   const state = clean(
-    a.state ||
-    a.union_territory ||
-    a.region
+    a.state || a.union_territory || a.region
   );
 
   if (!name && !district && !state) return null;
@@ -442,8 +407,7 @@ export function placeFromBigData(r = {}) {
   const districtEntry =
     admin.find((x) =>
       /district|county/i.test(String(x.description || ''))
-    ) ||
-    admin.find((x) => x.adminLevel === 5);
+    ) || admin.find((x) => x.adminLevel === 5);
 
   const name = clean(r.city || r.locality);
   const district = clean(districtEntry?.name);
@@ -460,7 +424,6 @@ export function placeFromBigData(r = {}) {
   };
 }
 
-// GPS coordinates to city/district/state
 export async function reversePlace(lat, lon) {
   const rlat = Number(lat.toFixed(3));
   const rlon = Number(lon.toFixed(3));
@@ -495,7 +458,7 @@ export async function reversePlace(lat, lon) {
       place = placeFromNominatim(data.address);
     }
   } catch (err) {
-    console.error('Nominatim reverse geocoding error:', err.message);
+    console.error('Nominatim error:', err.message);
   }
 
   if (!place) {
@@ -506,16 +469,14 @@ export async function reversePlace(lat, lon) {
           longitude: String(rlon),
           localityLanguage: 'en',
         })}`,
-        {
-          signal: AbortSignal.timeout(8000),
-        }
+        { signal: AbortSignal.timeout(8000) }
       );
 
       if (res.ok) {
         place = placeFromBigData(await res.json());
       }
     } catch (err) {
-      console.error('Backup reverse geocoding error:', err.message);
+      console.error('Backup geocoding error:', err.message);
     }
   }
 
