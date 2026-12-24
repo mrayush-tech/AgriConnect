@@ -38,6 +38,8 @@
 // }
 
 
+
+import { google } from 'googleapis';
 import { env } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
 
@@ -46,49 +48,65 @@ const devOutbox = new Map();
 export const latestDevEmailOtp = (target) =>
   devOutbox.get(target);
 
-// Email configuration check
+// Gmail OAuth configuration check
 export const mailConfigured = () =>
-  Boolean(env.resendApiKey) || env.nodeEnv !== 'production';
+  Boolean(
+    env.gmailClientId &&
+    env.gmailClientSecret &&
+    env.gmailRedirectUri &&
+    env.gmailRefreshToken
+  );
 
-// Send OTP Email using Resend API
-export async function sendOtpEmail(to, code, minutes, purposeText) {
-
-  // Development fallback
-  if (!env.resendApiKey) {
-    if (env.nodeEnv === 'production') {
-      throw new ApiError(
-        503,
-        'Resend API key is not configured'
-      );
-    }
-
-    devOutbox.set(to, code);
-
-    console.log(
-      `[DEV OTP] Email to ${to}: ${code} (valid ${minutes} min)`
+// Create Gmail OAuth client
+function createGmailClient() {
+  if (!mailConfigured()) {
+    throw new ApiError(
+      503,
+      'Gmail API OAuth is not configured'
     );
-
-    return;
   }
 
+  const oauth2Client = new google.auth.OAuth2(
+    env.gmailClientId,
+    env.gmailClientSecret,
+    env.gmailRedirectUri
+  );
+
+  oauth2Client.setCredentials({
+    refresh_token: env.gmailRefreshToken,
+  });
+
+  return oauth2Client;
+}
+
+// Encode email in Base64URL format
+function encodeEmail(message) {
+  return Buffer.from(message)
+    .toString('base64url');
+}
+
+// Send OTP using Gmail API
+export async function sendOtpEmail(
+  to,
+  code,
+  minutes,
+  purposeText
+) {
   try {
-    const response = await fetch(
-      'https://api.resend.com/emails',
-      {
-        method: 'POST',
+    const oauth2Client = createGmailClient();
 
-        headers: {
-          Authorization: `Bearer ${env.resendApiKey}`,
-          'Content-Type': 'application/json',
-        },
+    const gmail = google.gmail({
+      version: 'v1',
+      auth: oauth2Client,
+    });
 
-        body: JSON.stringify({
-          from: env.mailFrom,
-          to: [to],
+    const sender = 'myagriconnect.support@gmail.com';
 
-          subject: `${code} is your AgriConnect code`,
+    const subject = `${code} is your AgriConnect code`;
 
-          text: `
+    const body = `
+Hello,
+
 Your AgriConnect code ${purposeText} is ${code}.
 
 It is valid for ${minutes} minutes.
@@ -96,34 +114,38 @@ It is valid for ${minutes} minutes.
 Do not share this code with anyone.
 
 If you did not request this code, you can ignore this email.
-          `.trim(),
-        }),
 
-        signal: AbortSignal.timeout(15000),
-      }
-    );
+Regards,
+AgriConnect Team
+    `.trim();
 
-    const result = await response.json();
+    const message = [
+      `From: AgriConnect <${sender}>`,
+      `To: ${to}`,
+      `Subject: ${subject}`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=UTF-8',
+      '',
+      body,
+    ].join('\r\n');
 
-    if (!response.ok) {
-      console.error('Resend API Error:', result);
+    const raw = encodeEmail(message);
 
-      throw new Error(
-        result.message || 'Resend email failed'
-      );
-    }
+    const result = await gmail.users.messages.send({
+      userId: 'me',
+      requestBody: { raw },
+    });
 
     console.log(
-      'AgriConnect OTP email accepted:',
-      result.id
+      'AgriConnect Gmail OTP sent:',
+      result.data.id
     );
 
-    return result;
+    return result.data;
 
   } catch (error) {
-
     console.error(
-      'Email sending failed:',
+      'Gmail API Email Error:',
       error.message
     );
 
@@ -133,4 +155,5 @@ If you did not request this code, you can ignore this email.
     );
   }
 }
+
 
