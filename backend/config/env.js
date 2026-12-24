@@ -62,11 +62,12 @@
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
-// Always read backend/.env
+// Load backend/.env
 dotenv.config({
   path: fileURLToPath(new URL('../.env', import.meta.url)),
 });
 
+// Cloudinary Configuration
 function cloudinaryFromEnv() {
   let cloudName = process.env.CLOUDINARY_CLOUD_NAME || '';
   let apiKey = process.env.CLOUDINARY_API_KEY || '';
@@ -140,3 +141,32 @@ export const env = {
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
 
   // Admin
+  allowExtraAdmins:
+    process.env.ALLOW_EXTRA_ADMINS === 'true',
+
+  // Apple Login
+  appleClientId: process.env.APPLE_CLIENT_ID || '',
+  appleRedirectUri: process.env.APPLE_REDIRECT_URI || '',
+
+  // Mobile OTP
+  smsProvider: (
+    process.env.SMS_PROVIDER || 'console'
+  ).toLowerCase(),
+
+  msg91AuthKey: process.env.MSG91_AUTH_KEY || '',
+  msg91TemplateId: process.env.MSG91_TEMPLATE_ID || '',
+
+  twilioSid: process.env.TWILIO_ACCOUNT_SID || '',
+  twilioToken: process.env.TWILIO_AUTH_TOKEN || '',
+  twilioFrom: process.env.TWILIO_FROM || '',
+
+  // Email OTP - Resend API
+  resendApiKey: process.env.RESEND_API_KEY || '',
+
+  mailFrom:
+    process.env.MAIL_FROM ||
+    'AgriConnect <onboarding@resend.dev>',
+
+  // Environment validation
+  missing: required.filter((key) => !process.env[key]),
+};
