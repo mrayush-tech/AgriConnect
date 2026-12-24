@@ -59,6 +59,7 @@
 //   missing: required.filter((key) => !process.env[key]),
 // };
 
+
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
@@ -140,6 +141,14 @@ export const env = {
   // Google Login
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
 
+  // Google Gmail API - Email OTP
+  gmailClientId: process.env.GMAIL_CLIENT_ID || '',
+  gmailClientSecret: process.env.GMAIL_CLIENT_SECRET || '',
+  gmailRedirectUri:
+    process.env.GMAIL_REDIRECT_URI ||
+    'https://agriconnect-1fty.onrender.com/api/email-oauth/callback',
+  gmailRefreshToken: process.env.GMAIL_REFRESH_TOKEN || '',
+
   // Admin
   allowExtraAdmins:
     process.env.ALLOW_EXTRA_ADMINS === 'true',
@@ -160,13 +169,12 @@ export const env = {
   twilioToken: process.env.TWILIO_AUTH_TOKEN || '',
   twilioFrom: process.env.TWILIO_FROM || '',
 
-  // Email OTP - Resend API
-  resendApiKey: process.env.RESEND_API_KEY || '',
-
+  // Email OTP - Gmail API OAuth
   mailFrom:
     process.env.MAIL_FROM ||
-    'AgriConnect <onboarding@resend.dev>',
+    'AgriConnect <myagriconnect.support@gmail.com>',
 
   // Environment validation
   missing: required.filter((key) => !process.env[key]),
 };
+
