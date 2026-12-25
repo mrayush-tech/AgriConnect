@@ -15,7 +15,7 @@ export default function FeatureGrid() {
           <Link key={f.title} to={f.to} className="card group transition-shadow hover:shadow-md">
             <div className="flex items-start justify-between">
               <span className="rounded-lg bg-leaf-light p-2.5 text-forest"><Icon className="h-5 w-5" aria-hidden="true" /></span>
-              /* {f.status === 'soon' && <span className="rounded-full bg-gold-light px-2.5 py-0.5 text-xs font-medium text-earth">Coming soon</span>} */
+               {f.status === 'soon' && <span className="rounded-full bg-gold-light px-2.5 py-0.5 text-xs font-medium text-earth"></span>} 
             </div>
             <h3 className="mt-4 text-lg font-semibold">{f.title}</h3>
             <p className="mt-1 text-sm text-ink/70">{f.text}</p>
